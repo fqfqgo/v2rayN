@@ -97,7 +97,7 @@ public class UIItem
     public string CurrentFontFamily { get; set; }
     public int CurrentFontSize { get; set; }
     public bool EnableDragDropSort { get; set; }
-    public bool DoubleClick2Activate { get; set; }
+    public bool DoubleClick2Activate { get; set; } = false;
     public bool AutoHideStartup { get; set; }
     public bool Hide2TrayWhenClose { get; set; }
     public bool MacOSShowInDock { get; set; }
