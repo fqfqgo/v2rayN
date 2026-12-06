@@ -207,7 +207,8 @@ public partial class ProfilesView : ReactiveUserControl<ProfilesViewModel>
             _dragStarted = false;
             return;
         }
-        if (e.Source is Visual source
+        if (!_config.UiItem.DoubleClick2Activate
+            && e.Source is Visual source
             && source.FindAncestorOfType<DataGridColumnHeader>(true) == null
             && ViewModel?.SelectedProfile is { IsActive: false }
             && !e.KeyModifiers.HasFlag(KeyModifiers.Control)

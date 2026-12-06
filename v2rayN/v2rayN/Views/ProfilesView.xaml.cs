@@ -186,7 +186,8 @@ public partial class ProfilesView
 
     private void LstProfiles_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject source
+        if (!_config.UiItem.DoubleClick2Activate
+            && e.OriginalSource is DependencyObject source
             && FindAncestor<DataGridRow>(source) != null
             && ViewModel?.SelectedProfile is { IsActive: false }
             && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == ModifierKeys.None)
