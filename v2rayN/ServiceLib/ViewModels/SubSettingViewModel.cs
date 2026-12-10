@@ -16,11 +16,15 @@ public partial class SubSettingViewModel : MyReactiveObject
     public ReactiveCommand<RxVoid, RxVoid> SubDeleteCmd { get; }
     public ReactiveCommand<RxVoid, RxVoid> SubEditCmd { get; }
     public ReactiveCommand<RxVoid, RxVoid> SubShareCmd { get; }
+    public ReactiveCommand<RxVoid, RxVoid> MoveTopCmd { get; }
+    public ReactiveCommand<RxVoid, RxVoid> MoveUpCmd { get; }
+    public ReactiveCommand<RxVoid, RxVoid> MoveDownCmd { get; }
+    public ReactiveCommand<RxVoid, RxVoid> MoveBottomCmd { get; }
     public bool IsModified { get; set; }
 
     public SubSettingViewModel()
     {
-        _config = AppManager.Instance.Config;
+        _config = ConfigTextHandler.Config;
 
         var canEditRemove = this.WhenAnyValue(
            x => x.SelectedSource,
@@ -42,6 +46,22 @@ public partial class SubSettingViewModel : MyReactiveObject
         {
             await ShareSubInteraction.HandleSafe(SelectedSource?.Url);
         }, canEditRemove);
+        MoveTopCmd = ReactiveCommand.CreateFromTask(async () =>
+        {
+            await MoveSub(EMove.Top);
+        }, canEditRemove);
+        MoveUpCmd = ReactiveCommand.CreateFromTask(async () =>
+        {
+            await MoveSub(EMove.Up);
+        }, canEditRemove);
+        MoveDownCmd = ReactiveCommand.CreateFromTask(async () =>
+        {
+            await MoveSub(EMove.Down);
+        }, canEditRemove);
+        MoveBottomCmd = ReactiveCommand.CreateFromTask(async () =>
+        {
+            await MoveSub(EMove.Bottom);
+        }, canEditRemove);
 
         _ = Init();
     }
@@ -55,7 +75,7 @@ public partial class SubSettingViewModel : MyReactiveObject
 
     public async Task RefreshSubItems()
     {
-        SubItems.ReplaceRange(await AppManager.Instance.SubItems());
+        SubItems.ReplaceRange(await ConfigDbQuery.SubItems());
     }
 
     public async Task EditSubAsync(bool blNew)
@@ -71,7 +91,7 @@ public partial class SubSettingViewModel : MyReactiveObject
         }
         else
         {
-            item = await AppManager.Instance.GetSubItem(SelectedSource?.Id);
+            item = await ConfigDbQuery.GetSubItem(SelectedSource?.Id);
             if (item is null)
             {
                 return;
@@ -94,10 +114,63 @@ public partial class SubSettingViewModel : MyReactiveObject
 
         foreach (var it in SelectedSources ?? [SelectedSource])
         {
-            await ConfigHandler.DeleteSubItem(_config, it.Id);
+            await ConfigDbHandler.DeleteSubItem(it.Id);
         }
         await RefreshSubItems();
         NoticeManager.Instance.Enqueue(ResUI.OperationSuccess);
         IsModified = true;
+    }
+
+    public async Task MoveSub(EMove eMove)
+    {
+        if (SelectedSource is null || SelectedSource.Id.IsNullOrEmpty())
+        {
+            NoticeManager.Instance.Enqueue(ResUI.PleaseSelectServer);
+            return;
+        }
+        var index = SubItems.IndexOf(SelectedSource);
+        if (index < 0)
+        {
+            return;
+        }
+        var targetIndex = eMove switch
+        {
+            EMove.Top => 0,
+            EMove.Up => index - 1,
+            EMove.Down => index + 1,
+            EMove.Bottom => SubItems.Count - 1,
+            _ => index,
+        };
+        if (targetIndex == index || targetIndex < 0 || targetIndex >= SubItems.Count)
+        {
+            return;
+        }
+        var item = SubItems[index];
+        SubItems.RemoveAt(index);
+        SubItems.Insert(targetIndex, item);
+        SelectedSource = item;
+        await SaveSortAsync();
+    }
+
+    /// <summary>
+    /// Persist the current row order of SubItems as sort values.
+    /// </summary>
+    public async Task SaveSortAsync()
+    {
+        IsModified = true;
+        try
+        {
+            for (var i = 0; i < SubItems.Count; i++)
+            {
+                var item = SubItems[i];
+                item.Sort = (i + 1) * 10;
+                await ConfigDbHandler.AddSubItem(item);
+            }
+            IsModified = true;
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog(nameof(SubSettingViewModel), ex);
+        }
     }
 }

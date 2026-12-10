@@ -2,17 +2,19 @@ using System.Net.Http.Headers;
 
 namespace ServiceLib.Handler;
 
-public static class SubscriptionHandler
+public class SubscriptionHandler(
+    Config config,
+    bool blProxy,
+    Func<bool, string, Task> updateFunc,
+    Func<SubItem, Task>? decryptFailedFunc = null)
 {
-    public static async Task UpdateProcess(
-        Config config,
-        string subId,
-        bool blProxy,
-        Func<bool, string, Task> updateFunc,
-        Func<SubItem, Task>? decryptFailedFunc = null)
+    private readonly Config _config = config;
+    private readonly bool _blProxy = blProxy;
+
+    public async Task UpdateProcess(string subId)
     {
         await updateFunc?.Invoke(false, ResUI.MsgUpdateSubscriptionStart);
-        var subItem = await AppManager.Instance.SubItems();
+        var subItem = await ConfigDbQuery.SubItems();
 
         if (subItem is not { Count: > 0 })
         {
@@ -20,6 +22,7 @@ public static class SubscriptionHandler
             return;
         }
 
+        await ConfigTextHandler.ResetDefaultServer();
         var successCount = 0;
         foreach (var item in subItem)
         {
@@ -31,18 +34,17 @@ public static class SubscriptionHandler
                 }
 
                 var hashCode = $"{item.Remarks}->";
-                if (item.Enabled == false)
+                if (!item.Enabled)
                 {
                     await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgSkipSubscriptionUpdate}");
                     continue;
                 }
 
-                // Create download handler
-                var downloadHandle = CreateDownloadHandler(item, hashCode, updateFunc);
+                using var processor = new SubscriptionHandlerProcessor(this, item);
                 await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgStartGettingSubscriptions}");
 
                 // Get all subscription content (main subscription + additional subscriptions)
-                var (result, decryptFailed) = await DownloadAllSubscriptions(config, item, blProxy, downloadHandle);
+                var (result, decryptFailed) = await processor.DownloadAllSubscriptions();
                 if (decryptFailed)
                 {
                     await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgSubscriptionDecryptFailed}");
@@ -54,7 +56,7 @@ public static class SubscriptionHandler
                 }
 
                 // Process download result
-                if (await ProcessDownloadResult(config, item.Id, result, hashCode, updateFunc))
+                if (await ProcessDownloadResult(item.Id, result, hashCode))
                 {
                     successCount++;
                 }
@@ -73,7 +75,27 @@ public static class SubscriptionHandler
         await updateFunc?.Invoke(successCount > 0, $"{ResUI.MsgUpdateSubscriptionEnd}");
     }
 
-    private static bool IsValidSubscription(SubItem item, string subId)
+    public static async Task<bool> IsUrlDownloadableAsync(string url, string? userAgent)
+    {
+        url = Utils.GetPunycode(url.TrimEx());
+        if (url.IsNullOrEmpty())
+        {
+            return false;
+        }
+
+        var ua = userAgent.IsNullOrEmpty() ? Utils.GetVersion(false) : userAgent;
+        var handler = HttpClientHelper.Instance.CreateFallbackHandler(true, new());
+        var headersHandler = HttpRequestHeadersHelper.CreateHandler(handler, ua, "*/*", null);
+        using var downloadService = new DownloadService
+        {
+            Handler = headersHandler,
+            DisposeHandler = true,
+        };
+        var (result, _) = await downloadService.TryDownloadStringWithHeaders(url);
+        return result.IsNotEmpty();
+    }
+
+    private bool IsValidSubscription(SubItem item, string subId)
     {
         var id = item.Id.TrimEx();
         var url = item.Url.TrimEx();
@@ -96,155 +118,44 @@ public static class SubscriptionHandler
         return true;
     }
 
-    private static DownloadService CreateDownloadHandler(SubItem item, string hashCode, Func<bool, string, Task> updateFunc)
+    private async Task<bool> ProcessDownloadResult(string id, string result, string hashCode)
     {
-        if (!HttpRequestHeadersHelper.TryParse(item.RequestHeaders, out var requestHeaders))
+        if (result.IsNullOrEmpty())
         {
-            throw new FormatException(ResUI.SubRequestHeadersInvalid);
+            await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgSubscriptionDecodingFailed}");
+            return false;
         }
 
-        var downloadHandle = new DownloadService
+        await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgGetSubscriptionSuccessfully}");
+
+        // If result is too short, display content directly
+        if (result.Length < 99)
         {
-            AcceptHeader = "*/*",
-            RequestHeaders = requestHeaders
-        };
-        downloadHandle.Error += (sender2, args) =>
+            await updateFunc?.Invoke(false, $"{hashCode}{result}");
+        }
+
+        await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgStartParsingSubscription}");
+
+        // Add servers to configuration
+        var ret = await ConfigDbHandler.AddBatchServers(result, id, true);
+        if (ret <= 0)
         {
-            updateFunc?.Invoke(false, $"{hashCode}{args.GetException().Message}");
-        };
-        return downloadHandle;
+            Logging.SaveLog("FailedImportSubscription");
+            Logging.SaveLog(result);
+        }
+
+        // Update completion message
+        await updateFunc?.Invoke(false, ret > 0
+            ? $"{hashCode}{ResUI.MsgUpdateSubscriptionEnd}"
+            : $"{hashCode}{ResUI.MsgFailedImportSubscription}");
+
+        return ret > 0;
     }
 
     private static bool IsEncrypted(HttpHeaders? headers)
     {
         return headers?.TryGetValues("Subscription-Encryption", out var values) == true
                && values.Any(value => value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static async Task<(string Content, HttpHeaders? Headers)> DownloadSubscriptionContent(DownloadService downloadHandle, string url, bool blProxy, string userAgent)
-    {
-        var (result, headers) = await downloadHandle.TryDownloadStringWithHeaders(url, blProxy, userAgent);
-
-        // If download with proxy fails, try direct connection
-        if (blProxy && result.IsNullOrEmpty())
-        {
-            (result, headers) = await downloadHandle.TryDownloadStringWithHeaders(url, false, userAgent);
-        }
-
-        return (result ?? string.Empty, headers);
-    }
-
-    public static async Task<bool> IsUrlDownloadableAsync(string url, string? userAgent)
-    {
-        url = Utils.GetPunycode(url.TrimEx());
-        if (url.IsNullOrEmpty())
-        {
-            return false;
-        }
-
-        var downloadHandle = new DownloadService();
-        var (result, _) = await DownloadSubscriptionContent(downloadHandle, url, true, userAgent ?? string.Empty);
-        return result.IsNotEmpty();
-    }
-
-    private static async Task<(string Result, bool DecryptFailed)> DownloadAllSubscriptions(Config config, SubItem item, bool blProxy, DownloadService downloadHandle)
-    {
-        // Download main subscription content
-        var (result, headers) = await DownloadMainSubscription(config, item, blProxy, downloadHandle);
-        if (IsEncrypted(headers))
-        {
-            if (!TryDecryptSubscription(item.LoginPassword, result, out result))
-            {
-                return (string.Empty, true);
-            }
-        }
-        else if (result.IsNotEmpty() && Utils.IsBase64String(result))
-        {
-            result = Utils.Base64Decode(result);
-        }
-
-        // Process additional subscription links (if any)
-        if (item.ConvertTarget.IsNullOrEmpty() && item.MoreUrl.TrimEx().IsNotEmpty())
-        {
-            var additional = await DownloadAdditionalSubscriptions(item, result, blProxy, downloadHandle);
-            if (additional.DecryptFailed)
-            {
-                return (string.Empty, true);
-            }
-            result = additional.Result;
-        }
-
-        return (result, false);
-    }
-
-    private static async Task<(string Content, HttpHeaders? Headers)> DownloadMainSubscription(Config config, SubItem item, bool blProxy, DownloadService downloadHandle)
-    {
-        // Prepare subscription URL and download directly
-        var url = Utils.GetPunycode(item.Url.TrimEx());
-
-        // If conversion is needed
-        if (item.ConvertTarget.IsNotEmpty())
-        {
-            var subConvertUrl = config.ConstItem.SubConvertUrl.IsNullOrEmpty()
-                ? Global.SubConvertUrls.FirstOrDefault()
-                : config.ConstItem.SubConvertUrl;
-
-            url = string.Format(subConvertUrl!, Utils.UrlEncode(url));
-
-            if (!url.Contains("target="))
-            {
-                url += $"&target={item.ConvertTarget}";
-            }
-
-            if (!url.Contains("config="))
-            {
-                url += $"&config={Global.SubConvertConfig.FirstOrDefault()}";
-            }
-        }
-
-        // Download and return result directly
-        return await DownloadSubscriptionContent(downloadHandle, url, blProxy, item.UserAgent);
-    }
-
-    private static async Task<(string Result, bool DecryptFailed)> DownloadAdditionalSubscriptions(SubItem item, string mainResult, bool blProxy, DownloadService downloadHandle)
-    {
-        var result = mainResult;
-
-        // Process additional URL list
-        var lstUrl = item.MoreUrl.TrimEx().Split(",") ?? [];
-        foreach (var it in lstUrl)
-        {
-            var url2 = Utils.GetPunycode(it);
-            if (url2.IsNullOrEmpty())
-            {
-                continue;
-            }
-
-            var (additionalResult, headers) = await DownloadSubscriptionContent(downloadHandle, url2, blProxy, item.UserAgent);
-
-            if (additionalResult.IsNotEmpty())
-            {
-                // Process additional subscription results, add to main result
-                if (IsEncrypted(headers))
-                {
-                    if (!TryDecryptSubscription(item.LoginPassword, additionalResult, out additionalResult))
-                    {
-                        return (string.Empty, true);
-                    }
-                    result += Environment.NewLine + additionalResult;
-                }
-                else if (Utils.IsBase64String(additionalResult))
-                {
-                    result += Environment.NewLine + Utils.Base64Decode(additionalResult);
-                }
-                else
-                {
-                    result += Environment.NewLine + additionalResult;
-                }
-            }
-        }
-
-        return (result, false);
     }
 
     private static bool TryDecryptSubscription(string? loginPassword, string base64Data, out string decrypted)
@@ -285,37 +196,153 @@ public static class SubscriptionHandler
         }
     }
 
-    private static async Task<bool> ProcessDownloadResult(Config config, string id, string result, string hashCode, Func<bool, string, Task> updateFunc)
+    private class SubscriptionHandlerProcessor : IDisposable
     {
-        if (result.IsNullOrEmpty())
+        private readonly DownloadService[] _downloadServices;
+        private readonly SubscriptionHandler _handler;
+        private readonly SubItem _item;
+
+        public SubscriptionHandlerProcessor(SubscriptionHandler handler, SubItem item)
         {
-            await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgSubscriptionDecodingFailed}");
-            return false;
+            _handler = handler;
+            _item = item;
+            _downloadServices = CreateDownloadHandler();
         }
 
-        await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgGetSubscriptionSuccessfully}");
-
-        // If result is too short, display content directly
-        if (result.Length < 99)
+        private DownloadService[] CreateDownloadHandler()
         {
-            await updateFunc?.Invoke(false, $"{hashCode}{result}");
+            if (!HttpRequestHeadersHelper.TryParse(_item.RequestHeaders, out var requestHeaders))
+            {
+                throw new FormatException(ResUI.SubRequestHeadersInvalid);
+            }
+
+            var userAgent = _item.UserAgent.IsNullOrEmpty() ? Utils.GetVersion(false) : _item.UserAgent;
+            var handler = HttpClientHelper.Instance.CreateFallbackHandler(_handler._blProxy, new());
+            var headersHandler = HttpRequestHeadersHelper.CreateHandler(handler, userAgent, "*/*", requestHeaders);
+            return
+            [
+                new DownloadService
+                {
+                    Handler = headersHandler,
+                    DisposeHandler = true,
+                },
+            ];
         }
 
-        await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgStartParsingSubscription}");
-
-        // Add servers to configuration
-        var ret = await ConfigHandler.AddBatchServers(config, result, id, true);
-        if (ret <= 0)
+        private async Task<(string Content, HttpHeaders? Headers)> DownloadSubscriptionContent(string url)
         {
-            Logging.SaveLog("FailedImportSubscription");
-            Logging.SaveLog(result);
+            foreach (var downloadService in _downloadServices)
+            {
+                var (result, headers) = await downloadService.TryDownloadStringWithHeaders(url);
+                if (!result.IsNullOrEmpty())
+                {
+                    return (result!, headers);
+                }
+            }
+
+            return (string.Empty, null);
         }
 
-        // Update completion message
-        await updateFunc?.Invoke(false, ret > 0
-                ? $"{hashCode}{ResUI.MsgUpdateSubscriptionEnd}"
-                : $"{hashCode}{ResUI.MsgFailedImportSubscription}");
+        public async Task<(string Result, bool DecryptFailed)> DownloadAllSubscriptions()
+        {
+            var (result, headers) = await DownloadMainSubscription();
+            if (IsEncrypted(headers))
+            {
+                if (!TryDecryptSubscription(_item.LoginPassword, result, out result))
+                {
+                    return (string.Empty, true);
+                }
+            }
 
-        return ret > 0;
+            if (_item.ConvertTarget.IsNullOrEmpty() && _item.MoreUrl.TrimEx().IsNotEmpty())
+            {
+                var additional = await DownloadAdditionalSubscriptions(result);
+                if (additional.DecryptFailed)
+                {
+                    return (string.Empty, true);
+                }
+                result = additional.Result;
+            }
+
+            return (result, false);
+        }
+
+        private async Task<(string Content, HttpHeaders? Headers)> DownloadMainSubscription()
+        {
+            var url = Utils.GetPunycode(_item.Url.TrimEx());
+
+            if (_item.ConvertTarget.IsNotEmpty())
+            {
+                var subConvertUrl = _handler._config.GuiItem.SubConvertUrl.IsNullOrEmpty()
+                    ? Global.SubConvertUrls.FirstOrDefault()
+                    : _handler._config.GuiItem.SubConvertUrl;
+
+                url = string.Format(subConvertUrl!, Utils.UrlEncode(url));
+
+                if (!url.Contains("target="))
+                {
+                    url += $"&target={_item.ConvertTarget}";
+                }
+
+                if (!url.Contains("config="))
+                {
+                    url += $"&config={Global.SubConvertConfig.FirstOrDefault()}";
+                }
+            }
+
+            return await DownloadSubscriptionContent(url);
+        }
+
+        private async Task<(string Result, bool DecryptFailed)> DownloadAdditionalSubscriptions(string mainResult)
+        {
+            var result = mainResult;
+
+            if (result.IsNotEmpty() && Utils.IsBase64String(result))
+            {
+                result = Utils.Base64Decode(result);
+            }
+
+            var lstUrl = _item.MoreUrl.TrimEx().Split(",") ?? [];
+            foreach (var it in lstUrl)
+            {
+                var url2 = Utils.GetPunycode(it);
+                if (url2.IsNullOrEmpty())
+                {
+                    continue;
+                }
+
+                var (additionalResult, headers) = await DownloadSubscriptionContent(url2);
+
+                if (additionalResult.IsNotEmpty())
+                {
+                    if (IsEncrypted(headers))
+                    {
+                        if (!TryDecryptSubscription(_item.LoginPassword, additionalResult, out additionalResult))
+                        {
+                            return (string.Empty, true);
+                        }
+                        result += Environment.NewLine + additionalResult;
+                    }
+                    else if (Utils.IsBase64String(additionalResult))
+                    {
+                        result += Environment.NewLine + Utils.Base64Decode(additionalResult);
+                    }
+                    else
+                    {
+                        result += Environment.NewLine + additionalResult;
+                    }
+                }
+            }
+
+            return (result, false);
+        }
+
+        public void Dispose()
+        {
+            foreach (var downloadService in _downloadServices)
+            {
+                downloadService.Dispose();
+            }
+        }
     }
 }

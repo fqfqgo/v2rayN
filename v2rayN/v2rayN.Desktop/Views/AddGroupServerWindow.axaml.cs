@@ -1,9 +1,12 @@
 using v2rayN.Desktop.Base;
+using v2rayN.Desktop.Common;
 
 namespace v2rayN.Desktop.Views;
 
 public partial class AddGroupServerWindow : WindowBase<AddGroupServerViewModel>
 {
+    private bool _isDndRegistered = false;
+
     public AddGroupServerWindow()
     {
         InitializeComponent();
@@ -48,6 +51,12 @@ public partial class AddGroupServerWindow : WindowBase<AddGroupServerViewModel>
             this.BindCommand(ViewModel, vm => vm.MoveBottomCmd, v => v.menuMoveBottom).DisposeWith(disposables);
 
             this.BindCommand(ViewModel, vm => vm.SaveCmd, v => v.btnSave).DisposeWith(disposables);
+
+            if (ConfigTextHandler.Config.UiItem.EnableDragDropSort && !_isDndRegistered)
+            {
+                DataGridDragSort.Attach(lstChild, new DataGridRowReorderHandler());
+                _isDndRegistered = true;
+            }
         });
 
         // Context menu actions that require custom logic (Add, SelectAll)
@@ -55,7 +64,6 @@ public partial class AddGroupServerWindow : WindowBase<AddGroupServerViewModel>
 
         // Keyboard shortcuts when focus is within grid
         AddHandler(KeyDownEvent, AddGroupServerWindow_KeyDown, RoutingStrategies.Tunnel);
-        lstChild.LoadingRow += LstChild_LoadingRow;
     }
 
     private void InitializeData(ProfileItem profileItem)
@@ -75,11 +83,6 @@ public partial class AddGroupServerWindow : WindowBase<AddGroupServerViewModel>
                 }
                 break;
         }
-    }
-
-    private void LstChild_LoadingRow(object? sender, DataGridRowEventArgs e)
-    {
-        e.Row.Header = $" {e.Row.Index + 1}";
     }
 
     private void Window_Loaded(object? sender, RoutedEventArgs e)

@@ -55,7 +55,7 @@ public static class MixedListenPortRecoveryHandler
                 return false;
             }
 
-            if (await ConfigHandler.SaveConfig(config) != 0)
+            if (await ConfigTextHandler.SaveConfig() != 0)
             {
                 inbound.LocalPort = oldPort;
                 return false;

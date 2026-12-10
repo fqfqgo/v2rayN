@@ -39,10 +39,13 @@ gpg --verify v2rayN-windows-64.zip.sig v2rayN-windows-64.zip
 
 ## 支持平台
 
-| 平台 | x64 | x86 | arm64 | riscv64 | loong64 |
-| --- | --- | --- | --- | --- | --- |
-| Windows | ✅ | ✅ | ✅ | - | - |
-| Linux | ✅ | - | ✅ | ✅ | ✅ |
-| macOS | ✅ | - | ✅ | - | - |
+| Platform / 平台 | x64 | x86 | arm64 | riscv64 | loong64 | ppc64le |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows | ✅ | ✅ | ✅ | - | - | - |
+| Linux | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| macOS | ✅ | - | ✅ | - | - | - |
+
+Linux x64, ARM64, and PPC64LE builds require **glibc 2.39 or later** for the bundled SQLite library.
+
 
 最低系统要求：[发布文件介绍](https://github.com/2dust/v2rayN/wiki/Release-files-introduction)
