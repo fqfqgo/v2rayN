@@ -330,9 +330,7 @@ public partial class MainWindow
         {
             ShowHideWindow(false);
         }
-        RestoreUI();
-        SetLogPanelVisible(false);
-        // WhenActivated/UpdateLayout can race; ensure one content layout is visible.
+        // Ensure a content layout is visible before restoring split sizes.
         if (gridMain.Visibility != Visibility.Visible
             && gridMain1.Visibility != Visibility.Visible
             && gridMain2.Visibility != Visibility.Visible
@@ -340,6 +338,11 @@ public partial class MainWindow
         {
             UpdateLayout(ViewModel.MainGirdOrientation);
         }
+        else
+        {
+            RestoreUI();
+        }
+        SetLogPanelVisible(false);
     }
 
     private void RestoreUI()
@@ -347,18 +350,22 @@ public partial class MainWindow
         _defaultTopHeight = _config.UiItem.MainGirdHeight1 > 0 ? _config.UiItem.MainGirdHeight1 : 1;
         _defaultBottomHeight = _config.UiItem.MainGirdHeight2 > 0 ? _config.UiItem.MainGirdHeight2 : 1;
 
-        if (_config.UiItem.MainGirdHeight1 > 0 && _config.UiItem.MainGirdHeight2 > 0)
+        if (_config.UiItem.MainGirdHeight1 <= 0 || _config.UiItem.MainGirdHeight2 <= 0)
         {
-            if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Horizontal)
-            {
-                gridMain.ColumnDefinitions[0].Width = new GridLength(_config.UiItem.MainGirdHeight1, GridUnitType.Star);
-                gridMain.ColumnDefinitions[2].Width = new GridLength(_config.UiItem.MainGirdHeight2, GridUnitType.Star);
-            }
-            else if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Vertical)
-            {
-                gridMain1.RowDefinitions[0].Height = new GridLength(_config.UiItem.MainGirdHeight1, GridUnitType.Star);
-                gridMain1.RowDefinitions[2].Height = new GridLength(_config.UiItem.MainGirdHeight2, GridUnitType.Star);
-            }
+            return;
+        }
+
+        if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Horizontal
+            && gridMain.ColumnDefinitions.Count >= 3)
+        {
+            gridMain.ColumnDefinitions[0].Width = new GridLength(_config.UiItem.MainGirdHeight1, GridUnitType.Star);
+            gridMain.ColumnDefinitions[2].Width = new GridLength(_config.UiItem.MainGirdHeight2, GridUnitType.Star);
+        }
+        else if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Vertical
+            && gridMain1.RowDefinitions.Count >= 3)
+        {
+            gridMain1.RowDefinitions[0].Height = new GridLength(_config.UiItem.MainGirdHeight1, GridUnitType.Star);
+            gridMain1.RowDefinitions[2].Height = new GridLength(_config.UiItem.MainGirdHeight2, GridUnitType.Star);
         }
     }
 
@@ -373,7 +380,8 @@ public partial class MainWindow
         {
             EnsureReadableLogLayout();
         }
-        if (_config.UiItem.MainGirdOrientation != EGirdOrientation.Vertical)
+        if (_config.UiItem.MainGirdOrientation != EGirdOrientation.Vertical
+            || gridMain1.RowDefinitions.Count < 3)
         {
             return;
         }
@@ -402,11 +410,13 @@ public partial class MainWindow
     {
         ConfigTextHandler.SaveWindowSizeItem(GetType().Name, Width, Height);
 
-        if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Horizontal)
+        if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Horizontal
+            && gridMain.ColumnDefinitions.Count >= 3)
         {
             ConfigTextHandler.SaveMainGirdHeight(gridMain.ColumnDefinitions[0].ActualWidth, gridMain.ColumnDefinitions[2].ActualWidth);
         }
-        else if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Vertical)
+        else if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Vertical
+            && gridMain1.RowDefinitions.Count >= 3)
         {
             ConfigTextHandler.SaveMainGirdHeight(
                 _logPanelVisible ? gridMain1.RowDefinitions[0].ActualHeight : _defaultTopHeight,

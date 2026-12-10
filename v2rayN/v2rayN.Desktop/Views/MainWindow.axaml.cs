@@ -20,6 +20,7 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
     private double _defaultBottomHeight = 1;
     private const double MinLogPanelWeightRatio = 0.35;
     private const double MinWindowHeightForLog = 560;
+    private readonly SingleReplaceableDisposable _layoutBindingsDisposable = new();
 
     private MsgView? _msgView;
     private ProfilesView? _profilesView;
@@ -93,13 +94,10 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
 
             this.OneWayBind(ViewModel, vm => vm.StatusBarViewModel, v => v.contentStatusBarView.Content).DisposeWith(disposables);
 
-            var layoutBindings = new SingleReplaceableDisposable().DisposeWith(disposables);
+            _layoutBindingsDisposable.DisposeWith(disposables);
             this.WhenAnyValue(v => v.ViewModel.MainGirdOrientation)
                 .ObserveOn(RxSchedulers.MainThreadScheduler)
-                .Subscribe(orientation =>
-                {
-                    UpdateLayout(orientation, layoutBindings);
-                })
+                .Subscribe(orientation => UpdateLayout(orientation))
                 .DisposeWith(disposables);
 
             ViewModel.ReadTextFromClipboardInteraction.RegisterHandler(async interaction =>
@@ -385,12 +383,17 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         {
             ShowHideWindow(false);
         }
-        RestoreUI();
-        SetLogPanelVisible(false);
-        if (!gridMain.IsVisible && ViewModel is not null)
+
+        // gridMain starts as Horizontal columns only; Vertical RestoreUI needs UpdateLayout first.
+        if (ViewModel is not null && !gridMain.IsVisible)
         {
-            UpdateLayout(ViewModel.MainGirdOrientation, new SingleReplaceableDisposable());
+            UpdateLayout(ViewModel.MainGirdOrientation);
         }
+        else
+        {
+            RestoreUI();
+        }
+        SetLogPanelVisible(false);
     }
 
     private void RestoreUI()
@@ -398,18 +401,22 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         _defaultTopHeight = _config.UiItem.MainGirdHeight1 > 0 ? _config.UiItem.MainGirdHeight1 : 1;
         _defaultBottomHeight = _config.UiItem.MainGirdHeight2 > 0 ? _config.UiItem.MainGirdHeight2 : 1;
 
-        if (_config.UiItem.MainGirdHeight1 > 0 && _config.UiItem.MainGirdHeight2 > 0)
+        if (_config.UiItem.MainGirdHeight1 <= 0 || _config.UiItem.MainGirdHeight2 <= 0)
         {
-            if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Horizontal)
-            {
-                gridMain.ColumnDefinitions[0].Width = new GridLength(_config.UiItem.MainGirdHeight1, GridUnitType.Star);
-                gridMain.ColumnDefinitions[2].Width = new GridLength(_config.UiItem.MainGirdHeight2, GridUnitType.Star);
-            }
-            else if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Vertical)
-            {
-                gridMain.RowDefinitions[0].Height = new GridLength(_config.UiItem.MainGirdHeight1, GridUnitType.Star);
-                gridMain.RowDefinitions[2].Height = new GridLength(_config.UiItem.MainGirdHeight2, GridUnitType.Star);
-            }
+            return;
+        }
+
+        if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Horizontal
+            && gridMain.ColumnDefinitions.Count >= 3)
+        {
+            gridMain.ColumnDefinitions[0].Width = new GridLength(_config.UiItem.MainGirdHeight1, GridUnitType.Star);
+            gridMain.ColumnDefinitions[2].Width = new GridLength(_config.UiItem.MainGirdHeight2, GridUnitType.Star);
+        }
+        else if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Vertical
+            && gridMain.RowDefinitions.Count >= 3)
+        {
+            gridMain.RowDefinitions[0].Height = new GridLength(_config.UiItem.MainGirdHeight1, GridUnitType.Star);
+            gridMain.RowDefinitions[2].Height = new GridLength(_config.UiItem.MainGirdHeight2, GridUnitType.Star);
         }
     }
 
@@ -460,7 +467,8 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
     {
         ConfigTextHandler.SaveWindowSizeItem(GetType().Name, Width, Height);
 
-        if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Horizontal)
+        if (_config.UiItem.MainGirdOrientation == EGirdOrientation.Horizontal
+            && gridMain.ColumnDefinitions.Count >= 3)
         {
             ConfigTextHandler.SaveMainGirdHeight(gridMain.ColumnDefinitions[0].ActualWidth, gridMain.ColumnDefinitions[2].ActualWidth);
         }
@@ -472,10 +480,10 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         }
     }
 
-    private void UpdateLayout(EGirdOrientation orientation, SingleReplaceableDisposable disposable)
+    private void UpdateLayout(EGirdOrientation orientation)
     {
         var currentLayoutDisposables = new MultipleDisposable();
-        disposable.Create(currentLayoutDisposables);
+        _layoutBindingsDisposable.Create(currentLayoutDisposables);
         gridMain.IsVisible = true;
         _msgView ??= new MsgView
         {
