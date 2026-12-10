@@ -31,12 +31,7 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         InitializeComponent();
 
         _config = ConfigTextHandler.Config;
-        _manager = new WindowNotificationManager(TopLevel.GetTopLevel(this))
-        {
-            MaxItems = 3,
-            Position = NotificationPosition.TopCenter,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        _manager = new WindowNotificationManager(TopLevel.GetTopLevel(this)) { MaxItems = 3, Position = NotificationPosition.TopRight };
 
         KeyDown += MainWindow_KeyDown;
         menuSettingsSetUWP.Click += MenuSettingsSetUWP_Click;
@@ -392,6 +387,10 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         }
         RestoreUI();
         SetLogPanelVisible(false);
+        if (!gridMain.IsVisible && ViewModel is not null)
+        {
+            UpdateLayout(ViewModel.MainGirdOrientation, new SingleReplaceableDisposable());
+        }
     }
 
     private void RestoreUI()

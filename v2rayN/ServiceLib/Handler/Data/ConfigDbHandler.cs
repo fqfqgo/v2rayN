@@ -2334,12 +2334,17 @@ public static class ConfigDbHandler
     /// </summary>
     /// <param name="config">Current configuration</param>
     /// <returns>The default routing item</returns>
-    public static async Task<RoutingItem> GetDefaultRouting()
+    public static async Task<RoutingItem?> GetDefaultRouting()
     {
         var item = await SQLiteHelper.Instance.TableAsync<RoutingItem>().FirstOrDefaultAsync(it => it.IsActive == true);
         if (item is null)
         {
             var item2 = await SQLiteHelper.Instance.TableAsync<RoutingItem>().FirstOrDefaultAsync();
+            if (item2 is null)
+            {
+                return null;
+            }
+
             await SetDefaultRouting(item2);
             return item2;
         }

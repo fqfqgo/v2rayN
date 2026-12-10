@@ -338,14 +338,14 @@
                             <MenuItem
                                 x:Name="menuClose"
                                 Padding="{StaticResource MarginLeftRight8}"
-                                AutomationProperties.Name="{x:Static resx:ResUI.menuClose}">
+                                AutomationProperties.Name="{x:Static resx:ResUI.menuExit}">
                                 <MenuItem.Header>
                                     <StackPanel Orientation="Horizontal">
                                         <materialDesign:PackIcon
                                             Margin="{StaticResource MarginRight8}"
                                             VerticalAlignment="Center"
-                                            Kind="Minimize" />
-                                        <TextBlock Text="{x:Static resx:ResUI.menuClose}" />
+                                            Kind="ExitToApp" />
+                                        <TextBlock Text="{x:Static resx:ResUI.menuExit}" />
                                     </StackPanel>
                                 </MenuItem.Header>
                             </MenuItem>
@@ -494,8 +494,9 @@
             <materialDesign:Snackbar
                 x:Name="MainSnackbar"
                 Panel.ZIndex="1000"
+                Margin="16,0,16,56"
                 HorizontalAlignment="Center"
-                VerticalAlignment="Center"
+                VerticalAlignment="Bottom"
                 MessageQueue="{materialDesign:MessageQueue}" />
         </Grid>
     </materialDesign:DialogHost>

@@ -244,10 +244,15 @@ public partial class MainWindow
         }
     }
 
-    private void MenuClose_Click(object sender, RoutedEventArgs e)
+    private async void MenuClose_Click(object sender, RoutedEventArgs e)
     {
+        if (UI.ShowYesNo(ResUI.menuExitTips) == MessageBoxResult.No)
+        {
+            return;
+        }
+
         StorageUI();
-        ShowHideWindow(false);
+        await AppManager.Instance.AppExitAsync(true);
     }
 
     private void MenuSettingsSetUWP_Click(object sender, RoutedEventArgs e)
@@ -327,6 +332,14 @@ public partial class MainWindow
         }
         RestoreUI();
         SetLogPanelVisible(false);
+        // WhenActivated/UpdateLayout can race; ensure one content layout is visible.
+        if (gridMain.Visibility != Visibility.Visible
+            && gridMain1.Visibility != Visibility.Visible
+            && gridMain2.Visibility != Visibility.Visible
+            && ViewModel is not null)
+        {
+            UpdateLayout(ViewModel.MainGirdOrientation);
+        }
     }
 
     private void RestoreUI()

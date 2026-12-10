@@ -756,7 +756,7 @@ public partial class ProfilesViewModel : MyReactiveObject
 
         if (actionType == ESpeedActionType.Speedtest
             && lstSelected.Count > 10
-            && await ShowYesNoInteraction.Handle(ResUI.SpeedtestingBatchWarning) == false)
+            && await ShowYesNoInteraction.HandleSafe(ResUI.SpeedtestingBatchWarning) == false)
         {
             return;
         }
