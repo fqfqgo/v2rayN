@@ -390,16 +390,29 @@ download_nuget_packages() {
   )
 
   echo "[+] Downloading prebuilt NuGet packages to: $NUGET_CACHE_DIR"
-  local u pkg_name
+  local u pkg_name fallback
   for u in "${urls[@]}"; do
     pkg_name="${u##*/}"
     echo "  -> $pkg_name"
-    curl -fL "$u" -o "$NUGET_CACHE_DIR/$pkg_name" || {
-      echo "[!] Failed to download $u" >&2
-      rm -rf "$NUGET_CACHE_DIR"
-      NUGET_CACHE_DIR=""
-      return 1
-    }
+    if ! curl -fL "$u" -o "$NUGET_CACHE_DIR/$pkg_name"; then
+      fallback=""
+      case "$pkg_name" in
+        SkiaSharp.NativeAssets.Linux.*)
+          fallback="https://api.nuget.org/v3-flatcontainer/skiasharp.nativeassets.linux/${SkiaSharp_VERSION}/skiasharp.nativeassets.linux.${SkiaSharp_VERSION}.nupkg"
+          ;;
+        HarfBuzzSharp.NativeAssets.Linux.*)
+          fallback="https://api.nuget.org/v3-flatcontainer/harfbuzzsharp.nativeassets.linux/${HarfBuzzSharp_VERSION}/harfbuzzsharp.nativeassets.linux.${HarfBuzzSharp_VERSION}.nupkg"
+          ;;
+      esac
+      if [[ -z "$fallback" ]] || ! curl -fL "$fallback" -o "$NUGET_CACHE_DIR/$pkg_name"; then
+        echo "[!] Failed to download $u" >&2
+        [[ -n "$fallback" ]] && echo "[!] Fallback also failed: $fallback" >&2
+        rm -rf "$NUGET_CACHE_DIR"
+        NUGET_CACHE_DIR=""
+        return 1
+      fi
+      echo "  [!] used nuget.org fallback for $pkg_name"
+    fi
   done
 
   echo "[OK] Prebuilt NuGet packages ready in $NUGET_CACHE_DIR"
@@ -929,7 +942,8 @@ EOF
 
 select_targets() {
   case "${ARCH_OVERRIDE:-}" in
-    all)                 printf '%s\n' x64 arm64 riscv64 ppc64le loong64 ;;
+    # ppc64le needs private SkiaSharp-ppc64le natives; official nuget has the rest.
+    all)                 printf '%s\n' x64 arm64 riscv64 loong64 ;;
     x64|amd64)           printf '%s\n' x64 ;;
     arm64|aarch64)       printf '%s\n' arm64 ;;
     riscv64)             printf '%s\n' riscv64 ;;
